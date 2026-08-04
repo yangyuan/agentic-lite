@@ -324,10 +324,10 @@ packages:
     dependency: "direct main"
     description:
       name: litertlm
-      sha256: "444898e731143378fea3c25d39860a38410954aac81332c55a8111aebe96f0e5"
+      sha256: "7b4dda825b959073f23672bd3aa5b9f662ea934967d94ccd116c5e71579fdda1"
       url: "https://pub.dev"
     source: hosted
-    version: "0.0.7"
+    version: "0.0.12"
   logging:
     dependency: transitive
     description:
