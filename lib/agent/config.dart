@@ -1,19 +1,25 @@
 import 'package:litertlm/litertlm.dart';
 
+import '../model/catalog.dart' show Processor;
+
+/// Only a change in these settings requires reloading the model weights.
+typedef ModelConfig = ({
+  String modelPath,
+  Processor backend,
+  Processor? visionBackend,
+  Processor? audioBackend,
+});
+
 final class AgentConfig {
   const AgentConfig({
-    required this.modelPath,
-    required this.backend,
-    this.visionBackend,
-    this.audioBackend,
-    this.systemInstruction,
+    required this.model,
+    this.systemInstruction = '',
+    this.maxOutputTokens,
     this.initialMessages = const [],
   });
 
-  final String modelPath;
-  final Backend backend;
-  final Backend? visionBackend;
-  final Backend? audioBackend;
-  final String? systemInstruction;
+  final ModelConfig model;
+  final String systemInstruction;
+  final int? maxOutputTokens;
   final List<Message> initialMessages;
 }

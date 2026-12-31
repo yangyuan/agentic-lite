@@ -18,10 +18,14 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - name: Build Flutter Web
+      - name: Check and build Agentic Lite
         run: |
           flutter pub get
-          flutter build web
+          flutter analyze --no-pub
+          flutter test --no-pub
+          flutter test --no-pub --platform chrome
+          flutter build web --release --no-pub --no-web-resources-cdn
+          dart tool/check_web_release.dart
       - name: Build And Deploy
         id: builddeploy
         uses: Azure/static-web-apps-deploy@v1

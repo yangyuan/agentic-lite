@@ -1,220 +1,368 @@
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:litertlm/litertlm.dart';
+import 'dart:async';
 
-import '../../services/agent.dart';
-import '../../services/chat_compose.dart';
-import '../../services/model.dart';
+import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../application/chat_session.dart';
+import '../../application/composer.dart';
+import '../theme.dart';
+import 'photo.dart';
 
 class ChatBox extends StatefulWidget {
   const ChatBox({
     super.key,
-    required this.modelService,
-    required this.agentService,
-    required this.chatComposeService,
-    required this.textController,
-    required this.onPickPhoto,
-    required this.onStartRecording,
-    required this.onStopRecording,
-    required this.onCancelRecording,
+    required this.agent,
+    required this.compose,
+    required this.controller,
+    required this.focus,
+    required this.onChooseModel,
+    required this.compact,
   });
 
-  final ModelService modelService;
-  final AgentService agentService;
-  final ChatComposeService chatComposeService;
-  final TextEditingController textController;
-  final VoidCallback onPickPhoto;
-  final VoidCallback onStartRecording;
-  final VoidCallback onStopRecording;
-  final VoidCallback onCancelRecording;
+  final ChatSession agent;
+  final Composer compose;
+  final TextEditingController controller;
+  final FocusNode focus;
+  final VoidCallback onChooseModel;
+  final bool compact;
 
   @override
   State<ChatBox> createState() => _ChatBoxState();
 }
 
 class _ChatBoxState extends State<ChatBox> {
-  bool _voiceMode = false;
+  ChatSession get agent => widget.agent;
+  Composer get compose => widget.compose;
+  TextEditingController get controller => widget.controller;
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onHide: _discardBackgroundAudio);
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  void _discardBackgroundAudio() {
+    if (compose.recording && !compose.processing) {
+      unawaited(_audio(compose.cancelRecording));
+    }
+  }
+
+  Future<void> _pickPhoto() async {
+    try {
+      await compose.pickPhoto();
+    } catch (error) {
+      if (mounted) notice(context, 'Could not open photo. $error');
+    }
+  }
+
+  Future<void> _insertText() async {
+    try {
+      final file = await compose.pickText();
+      if (!mounted || file == null) return;
+      final draft = [
+        if (controller.text.isNotEmpty) controller.text,
+        file.name,
+        file.text,
+      ].join('\n\n');
+      controller.value = TextEditingValue(
+        text: draft,
+        selection: TextSelection.collapsed(offset: draft.length),
+      );
+      widget.focus.requestFocus();
+    } catch (error) {
+      if (mounted) notice(context, 'Could not insert the file. $error');
+    }
+  }
+
+  Future<void> _audio(Future<void> Function() operation) async {
+    try {
+      await compose.process(operation);
+      if (!mounted) return;
+      final state = WidgetsBinding.instance.lifecycleState;
+      if (state == AppLifecycleState.hidden ||
+          state == AppLifecycleState.paused) {
+        _discardBackgroundAudio();
+      }
+    } catch (error) {
+      if (mounted) notice(context, 'Microphone error. $error');
+    }
+  }
+
+  void _submit([AudioAttachment? audio]) {
+    if (agent.busy ||
+        ((compose.processing || compose.recording) && audio == null)) {
+      return;
+    }
+    final outcome = agent.submit(
+      text: controller.text,
+      photos: compose.photoAttachments,
+      audio: audio,
+    );
+    switch (outcome) {
+      case Submission.accepted:
+        controller.clear();
+        compose.replacePhotos(const []);
+      case Submission.chooseModel:
+        widget.onChooseModel();
+      case Submission.unsupportedImage:
+        notice(context, 'Select a model with vision or remove the photos.');
+      case Submission.unsupportedAudio:
+        notice(context, 'Select a model with voice support.');
+      case Submission.empty || Submission.busy:
+        return;
+    }
+  }
+
+  void _sendAudio() {
+    _audio(() async {
+      final audio = await compose.stopRecording();
+      if (!mounted) return;
+      if (audio != null) {
+        _submit(audio);
+      } else {
+        notice(context, 'No audio recorded.');
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: widget.chatComposeService,
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final model = agent.models.preference;
+    final ready = agent.state == AgentState.standby;
+    final compact = widget.compact;
+    return ListenableBuilder(
+      listenable: Listenable.merge([compose, widget.focus, controller]),
       builder: (context, _) {
-        final photoAttachments = widget.chatComposeService.photoAttachments;
-        final agentState = widget.agentService.state;
-        final preference = widget.modelService.preference;
-        final visionAvailable =
-            preference != null &&
-            _usesSupportedBackend(
-              preference.model.visionBackends,
-              preference.visionBackend,
-            );
-        final audioAvailable =
-            preference != null &&
-            _usesSupportedBackend(
-              preference.model.audioBackends,
-              preference.audioBackend,
-            );
-        void submit() {
-          if (agentState != AgentState.standby) {
-            return;
-          }
-
-          final text = widget.textController.text;
-          if (text.trim().isEmpty && photoAttachments.isEmpty) {
-            return;
-          }
-
-          widget.textController.clear();
-          widget.agentService.send(text, photoAttachments: photoAttachments);
-          widget.chatComposeService.clear();
-        }
-
-        final voiceMode = _voiceMode && audioAvailable;
-        final composerEnabled = agentState == AgentState.standby;
-        final colorScheme = Theme.of(context).colorScheme;
-
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+        final recording = compose.recording;
+        final working = compose.processing;
+        final voice = model?.audioBackend != null;
+        final photos = compose.photoAttachments;
+        final hasInput = photos.isNotEmpty || controller.text.trim().isNotEmpty;
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(compact ? 17 : 22),
+            color: colors.surface,
+            border: Border.all(
+              color: widget.focus.hasFocus
+                  ? colors.primary.withValues(alpha: 0.65)
+                  : Color.lerp(colors.outlineVariant, colors.outline, 0.2)!,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.035),
+                offset: const Offset(0, 3),
+                blurRadius: 6,
+              ),
+              BoxShadow(
+                color: colors.onSurface.withValues(alpha: 0.07),
+                offset: const Offset(0, 10),
+                blurRadius: 28,
+              ),
+            ],
+          ),
+          padding: EdgeInsets.fromLTRB(
+            10,
+            compact ? 8 : 15,
+            10,
+            compact ? 6 : 10,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (photoAttachments.isNotEmpty)
+              if (photos.isNotEmpty)
                 SizedBox(
-                  height: 80,
+                  height: compact ? 46 : 78,
                   child: ListView.separated(
+                    padding: const EdgeInsets.only(left: 8, bottom: 6),
                     scrollDirection: Axis.horizontal,
-                    itemCount: photoAttachments.length,
-                    separatorBuilder: (context, index) =>
-                        const SizedBox(width: 8),
-                    itemBuilder: (context, index) {
-                      final attachment = photoAttachments[index];
+                    itemCount: photos.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    itemBuilder: (_, index) {
+                      final photo = photos[index];
                       return _PhotoPreview(
-                        attachment: attachment,
-                        onRemove: () => widget.chatComposeService
-                            .removePhotoAttachment(attachment),
+                        photo: photo,
+                        onRemove: () => compose.removePhotoAttachment(photo),
                       );
                     },
                   ),
                 ),
-              if (photoAttachments.isNotEmpty) const SizedBox(height: 8),
+              if (recording)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 4, 8, 10),
+                  child: Row(
+                    children: [
+                      Icon(
+                        LucideIcons.audioLines,
+                        size: 20,
+                        color: colors.error,
+                      ),
+                      const SizedBox(width: 10),
+                      const Flexible(child: _RecordingTime()),
+                    ],
+                  ),
+                )
+              else
+                CallbackShortcuts(
+                  bindings: {
+                    if (controller.value.composing.isCollapsed)
+                      for (final key in [
+                        LogicalKeyboardKey.enter,
+                        LogicalKeyboardKey.numpadEnter,
+                      ]) ...{
+                        if (agent.preferences.sendOnEnter)
+                          SingleActivator(key, includeRepeats: false): _submit,
+                        SingleActivator(
+                          key,
+                          control: true,
+                          includeRepeats: false,
+                        ): _submit,
+                        SingleActivator(key, meta: true, includeRepeats: false):
+                            _submit,
+                      },
+                  },
+                  child: TextField(
+                    controller: controller,
+                    focusNode: widget.focus,
+                    minLines: compact || agent.messages.isNotEmpty ? 1 : 2,
+                    maxLines: compact ? 2 : 6,
+                    textInputAction: TextInputAction.newline,
+                    keyboardType: TextInputType.multiline,
+                    style: theme.textTheme.bodyLarge,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: 'Message Agentic Lite…',
+                      hintStyle: theme.textTheme.bodyLarge?.copyWith(
+                        color: colors.outline,
+                      ),
+                      contentPadding: EdgeInsets.fromLTRB(
+                        10,
+                        2,
+                        10,
+                        compact ? 4 : 12,
+                      ),
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                    ),
+                  ),
+                ),
               Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  IconButton.filledTonal(
-                    style: IconButton.styleFrom(
-                      minimumSize: const Size.square(48),
-                      fixedSize: const Size.square(48),
+                  if (recording) ...[
+                    TextButton.icon(
+                      onPressed: working
+                          ? null
+                          : () => _audio(compose.cancelRecording),
+                      icon: const Icon(LucideIcons.x, size: 18),
+                      label: const Text('Cancel'),
                     ),
-                    tooltip: visionAvailable
-                        ? 'Attach photo'
-                        : 'Vision is not available for this model',
-                    onPressed: !composerEnabled || !visionAvailable
-                        ? null
-                        : widget.onPickPhoto,
-                    icon: const Icon(Icons.photo_outlined),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      curve: Curves.easeOutCubic,
-                      padding: EdgeInsets.fromLTRB(4, 4, voiceMode ? 4 : 6, 4),
-                      decoration: BoxDecoration(
-                        color: colorScheme.surfaceContainerHighest.withValues(
-                          alpha: 0.72,
-                        ),
-                        borderRadius: BorderRadius.circular(28),
-                        border: Border.all(
-                          color: colorScheme.outlineVariant.withValues(
-                            alpha: 0.6,
+                    const Spacer(),
+                  ] else ...[
+                    PopupMenuButton<String>(
+                      enabled:
+                          !working && agent.state != AgentState.changingChat,
+                      tooltip: 'Add to message',
+                      icon: const Icon(LucideIcons.paperclip, size: 20),
+                      onSelected: (kind) => compose.process(
+                        kind == 'photo' ? _pickPhoto : _insertText,
+                      ),
+                      itemBuilder: (_) => [
+                        const PopupMenuItem(
+                          value: 'text',
+                          child: Row(
+                            children: [
+                              Icon(LucideIcons.fileText, size: 18),
+                              SizedBox(width: 12),
+                              Text('Insert text file'),
+                            ],
                           ),
                         ),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          IconButton(
-                            tooltip: voiceMode
-                                ? 'Switch to keyboard'
-                                : audioAvailable
-                                ? 'Switch to voice'
-                                : 'Audio is not available for this model',
-                            onPressed: !composerEnabled || !audioAvailable
-                                ? null
-                                : () =>
-                                      setState(() => _voiceMode = !_voiceMode),
-                            icon: Icon(
-                              voiceMode
-                                  ? Icons.keyboard_alt_outlined
-                                  : Icons.mic_none_outlined,
+                        if (model?.visionBackend != null)
+                          const PopupMenuItem(
+                            value: 'photo',
+                            child: Row(
+                              children: [
+                                Icon(LucideIcons.image, size: 18),
+                                SizedBox(width: 12),
+                                Text('Attach photo'),
+                              ],
                             ),
                           ),
-                          const SizedBox(width: 2),
-                          Expanded(
-                            child: voiceMode
-                                ? _HoldToSpeakButton(
-                                    recording:
-                                        widget.chatComposeService.recording,
-                                    disabled: !composerEnabled,
-                                    onStart: widget.onStartRecording,
-                                    onStop: widget.onStopRecording,
-                                    onCancel: widget.onCancelRecording,
-                                  )
-                                : CallbackShortcuts(
-                                    bindings: {
-                                      const SingleActivator(
-                                        LogicalKeyboardKey.enter,
-                                      ): submit,
-                                    },
-                                    child: TextField(
-                                      controller: widget.textController,
-                                      minLines: 1,
-                                      maxLines: 5,
-                                      textInputAction: TextInputAction.newline,
-                                      enabled: composerEnabled,
-                                      decoration: InputDecoration(
-                                        hintText: switch (agentState) {
-                                          AgentState.preparing =>
-                                            'Preparing model...',
-                                          AgentState.init =>
-                                            'Choose a model in settings',
-                                          AgentState.standby ||
-                                          AgentState.inferencing => 'Message',
-                                        },
-                                        border: InputBorder.none,
-                                        isDense: true,
-                                        contentPadding:
-                                            const EdgeInsets.symmetric(
-                                              horizontal: 4,
-                                              vertical: 12,
-                                            ),
-                                      ),
-                                    ),
-                                  ),
-                          ),
-                          if (!voiceMode) ...[
-                            const SizedBox(width: 4),
-                            IconButton.filled(
-                              tooltip: 'Send',
-                              onPressed: !composerEnabled ? null : submit,
-                              icon: switch (agentState) {
-                                AgentState.preparing ||
-                                AgentState.inferencing => const SizedBox.square(
-                                  dimension: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                ),
-                                AgentState.init || AgentState.standby =>
-                                  const Icon(Icons.arrow_upward),
-                              },
-                            ),
-                          ],
-                        ],
+                      ],
+                    ),
+                    const SizedBox(width: 2),
+                    Flexible(
+                      child: _ModelButton(
+                        agent: agent,
+                        onPressed: widget.onChooseModel,
                       ),
                     ),
-                  ),
+                  ],
+                  const SizedBox(width: 4),
+                  if (!recording && voice)
+                    IconButton(
+                      tooltip: 'Record voice message',
+                      onPressed: ready && !working
+                          ? () => _audio(compose.startRecording)
+                          : null,
+                      icon: const Icon(LucideIcons.mic, size: 20),
+                    ),
+                  const SizedBox(width: 4),
+                  if (agent.generating)
+                    IconButton.filled(
+                      tooltip: 'Stop response',
+                      onPressed: agent.state == AgentState.stopping
+                          ? null
+                          : agent.stop,
+                      style: IconButton.styleFrom(
+                        shape: const CircleBorder(),
+                        backgroundColor: colors.primary,
+                      ),
+                      icon: Icon(
+                        Icons.stop_rounded,
+                        size: 22,
+                        color: colors.onPrimary,
+                      ),
+                    )
+                  else
+                    IconButton.filled(
+                      tooltip: recording ? 'Send recording' : 'Send message',
+                      onPressed: agent.busy || working
+                          ? null
+                          : recording
+                          ? _sendAudio
+                          : hasInput
+                          ? _submit
+                          : null,
+                      style: IconButton.styleFrom(
+                        shape: const CircleBorder(),
+                        fixedSize: const Size.square(40),
+                        foregroundColor: colors.onPrimary,
+                        backgroundColor: colors.primary,
+                        disabledForegroundColor: colors.onPrimary,
+                        disabledBackgroundColor: colors.primary.withValues(
+                          alpha: 0.44,
+                        ),
+                      ),
+                      icon: agent.state == AgentState.preparing || working
+                          ? const SizedBox.square(
+                              dimension: 17,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(LucideIcons.arrowUp, size: 21),
+                    ),
                 ],
               ),
             ],
@@ -223,49 +371,104 @@ class _ChatBoxState extends State<ChatBox> {
       },
     );
   }
-
-  static bool _usesSupportedBackend(List<String> names, Backend? backend) {
-    return backend != null && names.contains(backend.name);
-  }
 }
 
-class _HoldToSpeakButton extends StatelessWidget {
-  const _HoldToSpeakButton({
-    required this.recording,
-    required this.disabled,
-    required this.onStart,
-    required this.onStop,
-    required this.onCancel,
-  });
+class _RecordingTime extends StatefulWidget {
+  const _RecordingTime();
 
-  final bool recording;
-  final bool disabled;
-  final VoidCallback onStart;
-  final VoidCallback onStop;
-  final VoidCallback onCancel;
+  @override
+  State<_RecordingTime> createState() => _RecordingTimeState();
+}
+
+class _RecordingTimeState extends State<_RecordingTime> {
+  late final Timer _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final foregroundColor = disabled
-        ? colorScheme.onSurface.withValues(alpha: 0.38)
-        : recording
-        ? colorScheme.error
-        : colorScheme.onSurface;
+    final minutes = _timer.tick ~/ 60;
+    final seconds = (_timer.tick % 60).toString().padLeft(2, '0');
+    return Text('Recording  $minutes:$seconds');
+  }
+}
 
-    return Listener(
-      behavior: HitTestBehavior.opaque,
-      onPointerDown: disabled ? null : (_) => onStart(),
-      onPointerUp: disabled ? null : (_) => onStop(),
-      onPointerCancel: disabled ? null : (_) => onCancel(),
-      child: Center(
-        child: Text(
-          recording ? 'Release to send' : 'Hold to speak',
-          style: Theme.of(context).textTheme.labelLarge?.copyWith(
-            color: foregroundColor,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 0,
-          ),
+class _ModelButton extends StatelessWidget {
+  const _ModelButton({required this.agent, required this.onPressed});
+  final ChatSession agent;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final preference = agent.models.preference;
+    final selected = preference != null;
+    final transfer = agent.models.activeTransfer;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton(
+        onPressed: agent.busy ? null : onPressed,
+        style: TextButton.styleFrom(
+          foregroundColor: selected ? colors.onSurfaceVariant : colors.primary,
+          backgroundColor: selected ? null : colors.primaryContainer,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          minimumSize: const Size(0, 36),
+          textStyle: Theme.of(context).textTheme.labelLarge
+              ?.copyWith(fontSize: 13),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (transfer != null && !selected)
+              ListenableBuilder(
+                listenable: transfer,
+                builder: (_, _) => SizedBox.square(
+                  dimension: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    value: transfer.progress,
+                  ),
+                ),
+              )
+            else if (selected)
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color:
+                      agent.state == AgentState.init ||
+                          agent.state == AgentState.preparing
+                      ? const Color(0xFFE8A742)
+                      : const Color(0xFF28AB85),
+                ),
+              )
+            else
+              const Icon(LucideIcons.box, size: 16),
+            const SizedBox(width: 7),
+            Flexible(
+              child: Text(
+                agent.state == AgentState.restoring
+                    ? 'Checking models…'
+                    : preference?.model.name ??
+                          (transfer == null ? 'Choose model' : 'Transferring…'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 7),
+            const Icon(LucideIcons.chevronDown, size: 15),
+          ],
         ),
       ),
     );
@@ -273,39 +476,33 @@ class _HoldToSpeakButton extends StatelessWidget {
 }
 
 class _PhotoPreview extends StatelessWidget {
-  const _PhotoPreview({required this.attachment, required this.onRemove});
-
-  final PhotoAttachment attachment;
+  const _PhotoPreview({required this.photo, required this.onRemove});
+  final PhotoAttachment photo;
   final VoidCallback onRemove;
 
   @override
-  Widget build(BuildContext context) {
-    return Stack(
+  Widget build(BuildContext context) => AspectRatio(
+    aspectRatio: 1,
+    child: Stack(
+      fit: StackFit.expand,
       children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: Image.memory(
-            attachment.bytes,
-            width: 80,
-            height: 80,
-            fit: BoxFit.cover,
-          ),
-        ),
+        ChatPhoto(photo.bytes, thumbnail: true),
         Positioned(
-          top: 4,
-          right: 4,
+          top: 2,
+          right: 2,
           child: IconButton.filledTonal(
             style: IconButton.styleFrom(
               minimumSize: const Size.square(28),
               fixedSize: const Size.square(28),
               padding: EdgeInsets.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             tooltip: 'Remove photo',
             onPressed: onRemove,
-            icon: const Icon(Icons.close, size: 16),
+            icon: const Icon(LucideIcons.x, size: 16),
           ),
         ),
       ],
-    );
-  }
+    ),
+  );
 }

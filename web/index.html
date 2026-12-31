@@ -1,55 +1,68 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-  <!--
-    If you are serving your web app in a path other than the root, change the
-    href value below to reflect the base path you are serving from.
-
-    The path provided below has to start and end with a slash "/" in order for
-    it to work correctly.
-
-    For more details:
-    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
-
-    This is a placeholder for base href that will be replaced by the value of
-    the `--base-href` argument provided to `flutter build`.
-  -->
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
-  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="description" content="Chat with local models in your browser using Agentic Lite and LiteRT-LM.">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#101413" media="(prefers-color-scheme: dark)">
+  <link rel="canonical" href="https://agentic-lite.rockstudio.org/">
 
-  <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="agentic">
-  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <meta name="apple-mobile-web-app-title" content="Agentic Lite">
+  <link rel="apple-touch-icon" href="icon-maskable.svg">
+  <link rel="icon" type="image/svg+xml" sizes="any" href="icon.svg">
 
-  <!-- Favicon -->
-  <link rel="icon" type="image/png" href="favicon.png"/>
-
-  <title>agentic</title>
+  <title>Agentic Lite</title>
   <link rel="manifest" href="manifest.json">
 
-  <script async src="https://www.googletagmanager.com/gtag/js?id=G-D01WZMH24S"></script>
-  <script>
-    window.dataLayer = window.dataLayer || [];
-    function gtag(){dataLayer.push(arguments);}
-    gtag('js', new Date());
+  <style>
+    body { margin: 0; background: #fff; color: #181d1c; }
+    #launch {
+      position: fixed; inset: 0; display: grid; place-content: center;
+      justify-items: center; gap: 12px; font: 500 14px system-ui, sans-serif;
+    }
+    #launch a { color: inherit; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #101413; color: #edf2f1; }
+    }
+  </style>
 
-    gtag('config', 'G-D01WZMH24S');
+  <script>
+    if (location.hostname === 'agentic-lite.rockstudio.org') {
+      const tag = document.createElement('script');
+      tag.async = true;
+      tag.src = 'https://www.googletagmanager.com/gtag/js?id=G-D01WZMH24S';
+      document.head.appendChild(tag);
+      window.dataLayer = window.dataLayer || [];
+      window.gtag = function () { window.dataLayer.push(arguments); };
+      gtag('js', new Date());
+      gtag('config', 'G-D01WZMH24S');
+    }
   </script>
 </head>
 <body>
-  <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
-
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
-  -->
+  <main id="launch" role="status">
+    <img src="icon.svg" width="48" height="48" alt="">
+    <span id="status">Opening Agentic Lite…</span>
+    <noscript>Enable JavaScript to open Agentic Lite.</noscript>
+    <a hidden href="./">Reload</a>
+  </main>
+  <script>
+    const launch = document.getElementById('launch');
+    const slowStart = setTimeout(() => {
+      document.getElementById('status').textContent = 'Loading is taking longer than usual.';
+      launch.querySelector('a').hidden = false;
+    }, 20000);
+    window.addEventListener('flutter-first-frame', () => {
+      clearTimeout(slowStart);
+      launch.remove();
+    }, { once: true });
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

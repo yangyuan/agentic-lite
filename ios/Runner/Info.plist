@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Agentic</string>
+	<string>Agentic Lite</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -27,9 +27,9 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Agentic uses the microphone for voice features.</string>
+	<string>Agentic Lite records voice messages for your local model.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Agentic uses selected images for image features.</string>
+	<string>Agentic Lite attaches selected photos to messages for your local model.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

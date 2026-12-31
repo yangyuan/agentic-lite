@@ -3,11 +3,11 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
 
     <application
-        android:label="agentic"
+        android:label="Agentic Lite"
         android:name="${applicationName}"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@drawable/agentic_launcher">
         <activity
             android:name=".MainActivity"
             android:exported="true"

@@ -2,8 +2,12 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="models/" />
+        <exclude domain="file" path="chats/" />
+        <exclude domain="file" path="preview-chats/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="models/" />
+        <exclude domain="file" path="chats/" />
+        <exclude domain="file" path="preview-chats/" />
     </device-transfer>
 </data-extraction-rules>

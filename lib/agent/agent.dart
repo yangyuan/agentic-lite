@@ -1,159 +1,84 @@
-import 'dart:async';
-
-import 'package:agentic/agent/config.dart';
 import 'package:litertlm/litertlm.dart';
-import 'event.dart';
+
+import '../model/catalog.dart' show Processor;
+import 'config.dart';
 import 'toolbox.dart';
 
 abstract interface class Agent {
   Future<void> initialize();
-
+  Future<void> reset(AgentConfig config);
+  Stream<Message> sendMessage(Message message);
+  Future<void> cancel();
   Future<void> dispose();
 
-  List<Message> get conversation;
-
-  Stream<AgentStreamEvent> sendMessage(
-    Message message, {
-    Map<String, Object?>? extraContext,
-  });
-
-  factory Agent.create(AgentConfig config) {
-    final engine = Engine(
-      engineConfig: EngineConfig(
-        modelPath: config.modelPath,
-        backend: config.backend,
-        visionBackend: config.visionBackend,
-        audioBackend: config.audioBackend,
-      ),
-    );
-
-    return LiteRtLmAgent(
-      toolBox: ToolBox(),
-      engine: engine,
-      systemInstruction: config.systemInstruction,
-      initialMessages: config.initialMessages,
-    );
-  }
+  factory Agent.create(AgentConfig config) => LiteRtLmAgent(config);
 }
 
 class LiteRtLmAgent implements Agent {
-  LiteRtLmAgent({
-    required this.toolBox,
-    required this._engine,
-    this.systemInstruction,
-    List<Message> initialMessages = const [],
-  }) : _messages = List.of(initialMessages);
+  LiteRtLmAgent(AgentConfig config, {this.toolBox = const ToolBox()})
+    : _initial = config,
+      _engine = Engine(
+        engineConfig: EngineConfig(
+          modelPath: config.model.modelPath,
+          backend: _backend(config.model.backend),
+          visionBackend: _backend(config.model.visionBackend),
+          audioBackend: _backend(config.model.audioBackend),
+        ),
+      );
+
+  static Backend? _backend(Processor? processor) => switch (processor) {
+    Processor.cpu => const Backend.cpu(),
+    Processor.gpu => const Backend.gpu(),
+    Processor.npu => const Backend.npu(),
+    null => null,
+  };
 
   final ToolBox toolBox;
   final Engine _engine;
-  final String? systemInstruction;
-
+  AgentConfig? _initial;
   Conversation? _conversation;
-  final List<Message> _messages;
-
-  @override
-  List<Message> get conversation => List.unmodifiable(_messages);
 
   @override
   Future<void> initialize() async {
-    if (_conversation != null) {
-      throw StateError('Agent is already initialized.');
-    }
     await _engine.initialize();
-    final trimmedSystemInstruction = systemInstruction?.trim();
+    await reset(_initial!);
+    // The first conversation may contain large media attachments.
+    _initial = null;
+  }
+
+  @override
+  Future<void> reset(AgentConfig config) async {
+    // A cancelled conversation cannot be reused. Keep the expensive engine
+    // alive and create a new handle from the visible chat instead.
+    await _conversation?.dispose();
+    _conversation = null;
+    final instruction = config.systemInstruction.trim();
     _conversation = await _engine.createConversation(
       ConversationConfig(
-        systemMessage:
-            trimmedSystemInstruction == null || trimmedSystemInstruction.isEmpty
-            ? null
-            : Message.system(trimmedSystemInstruction),
-        initialMessages: List<Message>.unmodifiable(_messages),
+        systemMessage: instruction.isEmpty ? null : Message.system(instruction),
+        initialMessages: config.initialMessages,
+        maxOutputTokens: config.maxOutputTokens,
         tools: toolBox.tools,
       ),
     );
   }
 
   @override
-  Stream<AgentStreamEvent> sendMessage(
-    Message message, {
-    Map<String, Object?>? extraContext,
-  }) {
-    final activeConversation = _conversation;
-    if (activeConversation == null) {
-      throw StateError('Call initialize() before sending messages.');
-    }
-    _messages.add(message);
-    late StreamController<AgentStreamEvent> controller;
+  Stream<Message> sendMessage(Message message) =>
+      _conversation!.sendMessageStream(message);
 
-    final text = StringBuffer();
-    final toolCalls = <ToolCall>[];
-    final channels = <String, String>{};
-    var receivedResponse = false;
-
-    controller = StreamController<AgentStreamEvent>(
-      onListen: () {
-        activeConversation
-            .sendMessageWithCallback(
-              message,
-              MessageCallback.from(
-                onMessage: (chunk) {
-                  receivedResponse = true;
-                  text.write(chunk.text);
-                  if (chunk.toolCalls.isNotEmpty) {
-                    toolCalls
-                      ..clear()
-                      ..addAll(chunk.toolCalls);
-                  }
-                  channels.addAll(chunk.channels);
-                  controller.add(
-                    AgentStreamChunkEvent(
-                      Message.model(
-                        contents: Contents.text(text.toString()),
-                        toolCalls: List<ToolCall>.unmodifiable(toolCalls),
-                        channels: Map<String, String>.unmodifiable(channels),
-                      ),
-                    ),
-                  );
-                },
-                onMessageDone: () {
-                  if (!receivedResponse) return;
-                  final response = Message.model(
-                    contents: Contents.text(text.toString()),
-                    toolCalls: List<ToolCall>.unmodifiable(toolCalls),
-                    channels: Map<String, String>.unmodifiable(channels),
-                  );
-                  _messages.add(response);
-                  controller.add(AgentStreamMessageEvent(response));
-                  text.clear();
-                  toolCalls.clear();
-                  channels.clear();
-                  receivedResponse = false;
-                },
-                onDone: () {
-                  unawaited(controller.close());
-                },
-                onError: (error, stackTrace) {
-                  controller.addError(error, stackTrace);
-                  unawaited(controller.close());
-                },
-              ),
-              extraContext: extraContext,
-            )
-            .ignore();
-      },
-      onCancel: () async {
-        await activeConversation.cancel();
-      },
-    );
-
-    return controller.stream;
+  @override
+  Future<void> cancel() async {
+    await _conversation?.cancel();
   }
 
   @override
   Future<void> dispose() async {
-    final activeConversation = _conversation;
-    _conversation = null;
-    await activeConversation?.dispose();
-    await _engine.dispose();
+    try {
+      await _conversation?.dispose();
+    } finally {
+      _conversation = null;
+      await _engine.dispose();
+    }
   }
 }

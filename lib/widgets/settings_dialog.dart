@@ -1,331 +1,296 @@
-import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
-import 'package:litertlm/litertlm.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../model/catalog.dart';
-import '../services/model.dart';
-import '../services/sediment.dart';
+import '../model/appearance.dart';
+import '../application/user_settings.dart';
+import 'dialogs.dart';
+import 'theme.dart';
 
 class SettingsDialog extends StatefulWidget {
-  const SettingsDialog({super.key, required this.modelService});
-
-  final ModelService modelService;
+  const SettingsDialog({super.key, required this.preferences});
+  final UserSettings preferences;
 
   @override
   State<SettingsDialog> createState() => _SettingsDialogState();
 }
 
 class _SettingsDialogState extends State<SettingsDialog> {
-  late ModelInfo _model;
-  late Backend _backend;
-  Backend? _visionBackend;
-  Backend? _audioBackend;
-  final Map<String, TransportTask> _transportRequests = {};
-
-  ModelService get modelService => widget.modelService;
+  late AppearanceMode _mode = widget.preferences.theme;
+  late Color _accent = widget.preferences.accent;
+  late bool _custom = !accentChoices.containsValue(_accent);
+  late final _hex = TextEditingController(text: hexColor(_accent));
+  bool _invalidColor = false;
+  late int? _tokens = widget.preferences.maxTokens;
+  late bool _sendOnEnter = widget.preferences.sendOnEnter;
+  late final _instruction = TextEditingController(
+    text: widget.preferences.instruction,
+  );
+  String? _error;
+  bool _saving = false;
 
   @override
   void dispose() {
-    for (final request in _transportRequests.values) {
-      request.dispose();
-    }
+    _hex.dispose();
+    _instruction.dispose();
     super.dispose();
   }
 
-  @override
-  void initState() {
-    super.initState();
-    final setup = modelService.preference;
-    _model = setup?.model ?? modelService.models.first;
-    _backend = setup?.backend ?? _backendsFor(_model.backends).first;
-    _visionBackend =
-        setup?.visionBackend ?? _backendsFor(_model.visionBackends).firstOrNull;
-    _audioBackend =
-        setup?.audioBackend ?? _backendsFor(_model.audioBackends).firstOrNull;
+  Future<void> _save() async {
+    setState(() => _saving = true);
+    try {
+      await widget.preferences.save(
+        theme: _mode,
+        accent: _accent,
+        instruction: _instruction.text,
+        maxTokens: _tokens,
+        sendOnEnter: _sendOnEnter,
+      );
+      if (mounted) Navigator.pop(context);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = 'Could not save settings. $error';
+          _saving = false;
+        });
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: modelService,
-      builder: (context, _) {
-        final backendOptions = _backendsFor(_model.backends);
-        final visionBackendOptions = _backendsFor(_model.visionBackends);
-        final audioBackendOptions = _backendsFor(_model.audioBackends);
-        return AlertDialog(
-          title: const Text('Settings'),
-          content: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Models', style: Theme.of(context).textTheme.labelLarge),
-                  const SizedBox(height: 8),
-                  for (final model in modelService.models)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: _ModelRow(
-                        model: model,
-                        selected: model.id == _model.id,
-                        ready: modelService.isModelReady(model),
-                        transportRequest: _transportRequests[model.id],
-                        onSelect: () => _selectModel(model),
-                        onDownload: () => _downloadModel(model),
-                        onUpload: () => _uploadModel(context, model),
-                        onDelete: () => modelService.deleteModel(model),
-                      ),
-                    ),
-                  const SizedBox(height: 4),
-                  _BackendSection(
-                    label: 'Backend',
-                    options: backendOptions,
-                    selected: _backend,
-                    onSelected: (backend) => setState(() => _backend = backend),
-                  ),
-                  const SizedBox(height: 12),
-                  _BackendSection(
-                    label: 'Vision Backend',
-                    options: visionBackendOptions,
-                    selected: _visionBackend,
-                    onSelected: (backend) =>
-                        setState(() => _visionBackend = backend),
-                  ),
-                  const SizedBox(height: 12),
-                  _BackendSection(
-                    label: 'Audio Backend',
-                    options: audioBackendOptions,
-                    selected: _audioBackend,
-                    onSelected: (backend) =>
-                        setState(() => _audioBackend = backend),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Close'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                await modelService.savePreference(
-                  ModelPreference(
-                    model: _model,
-                    backend: _backend,
-                    visionBackend: _visionBackend,
-                    audioBackend: _audioBackend,
-                  ),
-                );
-                if (context.mounted) Navigator.of(context).pop();
-              },
-              child: const Text('Save'),
-            ),
-          ],
-        );
-      },
+    final brightness = switch (_mode) {
+      AppearanceMode.light => Brightness.light,
+      AppearanceMode.dark => Brightness.dark,
+      AppearanceMode.system => MediaQuery.platformBrightnessOf(context),
+    };
+    // Preview both choices here. Dismissing the dialog discards the draft.
+    return AnimatedTheme(
+      data: appTheme(brightness, accent: _accent),
+      duration: const Duration(milliseconds: 160),
+      child: Builder(builder: _content),
     );
   }
 
-  void _selectModel(ModelInfo model) {
-    setState(() {
-      _model = model;
-      _backend = _backendsFor(model.backends).first;
-      _visionBackend = _backendsFor(model.visionBackends).firstOrNull;
-      _audioBackend = _backendsFor(model.audioBackends).firstOrNull;
-    });
-  }
-
-  Future<void> _downloadModel(ModelInfo model) async {
-    final request = modelService.createUriTransportTask(model);
-    _setTransportRequest(model, request);
-    try {
-      await modelService.sedimentService.transportFromInternet(request);
-      _clearTransportRequest(model);
-    } catch (_) {
-      if (mounted) setState(() {});
-    }
-  }
-
-  Future<void> _uploadModel(BuildContext context, ModelInfo model) async {
-    final result = await FilePicker.pickFiles(
-      allowMultiple: false,
-      withReadStream: true,
-    );
-    if (result == null || result.files.isEmpty) return;
-
-    final file = result.files.single;
-    final stream = file.readStream;
-    if (stream == null) {
-      throw StateError(
-        'Selected file handle does not provide a readable stream.',
-      );
-    }
-
-    final request = modelService.createStreamTransportTask(
-      model,
-      stream: stream,
-      estimatedSize: file.size,
-    );
-    _setTransportRequest(model, request);
-    try {
-      await modelService.sedimentService.transportFromStream(request);
-      _clearTransportRequest(model);
-    } catch (_) {
-      if (mounted) setState(() {});
-    }
-  }
-
-  void _setTransportRequest(ModelInfo model, TransportTask request) {
-    setState(() {
-      _transportRequests.remove(model.id)?.dispose();
-      _transportRequests[model.id] = request;
-    });
-  }
-
-  void _clearTransportRequest(ModelInfo model) {
-    if (!mounted) return;
-    setState(() {
-      _transportRequests.remove(model.id)?.dispose();
-    });
-  }
-
-  static List<Backend> _backendsFor(List<String> names) {
-    return [
-      for (final backend in Backend.values)
-        if (names.contains(backend.name)) backend,
-    ];
-  }
-}
-
-class _ModelRow extends StatelessWidget {
-  const _ModelRow({
-    required this.model,
-    required this.selected,
-    required this.ready,
-    required this.transportRequest,
-    required this.onSelect,
-    required this.onDownload,
-    required this.onUpload,
-    required this.onDelete,
-  });
-
-  final ModelInfo model;
-  final bool selected;
-  final bool ready;
-  final TransportTask? transportRequest;
-  final VoidCallback onSelect;
-  final VoidCallback onDownload;
-  final VoidCallback onUpload;
-  final VoidCallback onDelete;
-
-  @override
-  Widget build(BuildContext context) {
-    final request = transportRequest;
-    if (request != null) {
-      return AnimatedBuilder(
-        animation: request,
-        builder: (context, _) => _build(context, request),
-      );
-    }
-    return _build(context, null);
-  }
-
-  Widget _build(BuildContext context, TransportTask? request) {
-    final transportError = request?.error;
-    final transporting = request != null && transportError == null;
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: ChoiceChip(
-                label: Text('${model.provider} ${model.name}'),
-                selected: selected,
-                onSelected: (_) => onSelect(),
-              ),
-            ),
-            if (ready && !transporting)
-              IconButton(
-                tooltip: 'Delete local model',
-                onPressed: onDelete,
-                icon: const Icon(Icons.delete_outline),
-              )
-            else ...[
-              IconButton(
-                tooltip: 'Download model',
-                onPressed: transporting ? null : onDownload,
-                icon: const Icon(Icons.download),
-              ),
-              IconButton(
-                tooltip: 'Upload local model',
-                onPressed: transporting ? null : onUpload,
-                icon: const Icon(Icons.upload_file),
-              ),
-            ],
-          ],
+  Widget _content(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return AppDialog(
+      title: 'Settings',
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
         ),
-        if (transporting)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: LinearProgressIndicator(value: request.progress),
-          )
-        else if (transportError != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(
-              transportError,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
+        FilledButton(
+          onPressed: _saving || _invalidColor ? null : _save,
+          child: const Text('Save changes'),
+        ),
       ],
-    );
-  }
-}
-
-class _BackendSection extends StatelessWidget {
-  const _BackendSection({
-    required this.label,
-    required this.options,
-    required this.selected,
-    required this.onSelected,
-  });
-
-  final String label;
-  final List<Backend> options;
-  final Backend? selected;
-  final ValueChanged<Backend> onSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: Theme.of(context).textTheme.labelLarge),
-        const SizedBox(height: 8),
-        if (options.isEmpty)
-          Text(
-            'This feature is disabled',
-            style: Theme.of(context).textTheme.bodyMedium,
-          )
-        else
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Appearance', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 10),
           Wrap(
             spacing: 8,
-            runSpacing: 8,
+            runSpacing: 4,
             children: [
-              for (final backend in options)
+              for (final (mode, icon, label) in const [
+                (AppearanceMode.system, LucideIcons.monitor, 'System'),
+                (AppearanceMode.light, LucideIcons.sun, 'Light'),
+                (AppearanceMode.dark, LucideIcons.moon, 'Dark'),
+              ])
                 ChoiceChip(
-                  label: Text(backend.name.toUpperCase()),
-                  selected: backend.name == selected?.name,
-                  onSelected: (_) => onSelected(backend),
+                  avatar: Icon(icon, size: 16),
+                  label: Text(label),
+                  showCheckmark: false,
+                  selected: _mode == mode,
+                  onSelected: (_) => setState(() => _mode = mode),
                 ),
             ],
           ),
-      ],
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text('Accent color', style: theme.textTheme.titleSmall),
+              Text(
+                _custom
+                    ? 'Custom'
+                    : accentChoices.entries
+                          .firstWhere((entry) => entry.value == _accent)
+                          .key,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 2,
+            children: [
+              for (final choice in accentChoices.entries)
+                _Swatch(
+                  label: choice.key,
+                  color: choice.value,
+                  selected: !_custom && _accent == choice.value,
+                  onPressed: () => setState(() {
+                    _accent = choice.value;
+                    _custom = _invalidColor = false;
+                  }),
+                ),
+              _Swatch(
+                label: 'Custom color',
+                color: _custom ? _accent : null,
+                selected: _custom,
+                onPressed: () => setState(() {
+                  if (!_custom) _hex.text = hexColor(_accent);
+                  _custom = true;
+                }),
+              ),
+            ],
+          ),
+          if (_custom)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: TextField(
+                controller: _hex,
+                autocorrect: false,
+                enableSuggestions: false,
+                style: const TextStyle(fontFamily: 'DM Mono'),
+                decoration: InputDecoration(
+                  labelText: 'Hex color',
+                  hintText: '3B6C62',
+                  errorText: _invalidColor ? 'Enter six hex digits.' : null,
+                ),
+                onChanged: (value) => setState(() {
+                  final color = parseAccent(value);
+                  _invalidColor = color == null;
+                  if (color != null) _accent = color;
+                }),
+              ),
+            ),
+          const SizedBox(height: 18),
+          const Divider(),
+          const SizedBox(height: 14),
+          Text('Chat', style: theme.textTheme.titleMedium),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Send with Enter'),
+            subtitle: const Text(
+              'Shift + Enter adds a line. Ctrl + Enter or Cmd + Enter always sends.',
+            ),
+            value: _sendOnEnter,
+            onChanged: (value) => setState(() => _sendOnEnter = value),
+          ),
+          const SizedBox(height: 16),
+          DropdownButtonFormField<int>(
+            initialValue: _tokens ?? 0,
+            decoration: const InputDecoration(labelText: 'Response limit'),
+            isExpanded: true,
+            items: [
+              for (final count in const [0, ...UserSettings.tokenLimits])
+                DropdownMenuItem(
+                  value: count,
+                  child: Text(count == 0 ? 'Model default' : '$count tokens'),
+                ),
+            ],
+            onChanged: (value) =>
+                setState(() => _tokens = value == 0 ? null : value),
+          ),
+          const SizedBox(height: 22),
+          TextField(
+            controller: _instruction,
+            minLines: 3,
+            maxLines: 6,
+            style: theme.textTheme.bodyMedium,
+            decoration: const InputDecoration(
+              labelText: 'Custom instructions',
+              alignLabelWithHint: true,
+              floatingLabelBehavior: FloatingLabelBehavior.always,
+              hintText: 'For example, keep replies brief and include working examples.',
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Applies to future responses in all chats on this device.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+          if (_error != null)
+            Text(_error!, style: TextStyle(color: colors.error)),
+          const SizedBox(height: 8),
+        ],
+      ),
+    );
+  }
+}
+
+class _Swatch extends StatelessWidget {
+  const _Swatch({
+    required this.label,
+    required this.color,
+    required this.selected,
+    required this.onPressed,
+  });
+
+  final String label;
+  final Color? color;
+  final bool selected;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final fill = color ?? colors.surfaceContainer;
+    return Semantics(
+      selected: selected,
+      child: IconButton(
+        tooltip: label,
+        onPressed: onPressed,
+        style: IconButton.styleFrom(
+          fixedSize: const Size.square(44),
+          padding: EdgeInsets.zero,
+          visualDensity: VisualDensity.standard,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          shape: const CircleBorder(),
+        ),
+        icon: Container(
+          width: 36,
+          height: 36,
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(
+              width: 2,
+              color: selected ? colors.primary : Colors.transparent,
+            ),
+          ),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: fill,
+              border: Border.all(
+                color: colors.onSurface.withValues(alpha: .18),
+              ),
+            ),
+            child: selected
+                ? Icon(
+                    LucideIcons.check,
+                    size: 17,
+                    color: fill.computeLuminance() > .179
+                        ? Colors.black
+                        : Colors.white,
+                  )
+                : color == null
+                ? Icon(LucideIcons.pipette, size: 15, color: colors.onSurface)
+                : null,
+          ),
+        ),
+      ),
     );
   }
 }
