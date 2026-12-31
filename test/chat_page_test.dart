@@ -353,6 +353,10 @@ void main() {
     await tap(tester, find.byTooltip('Settings'));
     expect(find.byType(SettingsDialog), findsOneWidget);
     await tap(tester, find.text('Dark'));
+    expect(
+      Theme.of(tester.element(find.byType(ChatBox))).brightness,
+      Brightness.dark,
+    );
     await tester.enterText(find.byType(TextField).last, 'Use examples.');
     await tap(tester, find.text('Save changes'));
     expect(
@@ -368,8 +372,57 @@ void main() {
     expect(find.byType(MessageBubble), findsNWidgets(2));
   });
 
+  testWidgets('brightness changes across the app while only Save persists it', (
+    tester,
+  ) async {
+    await start(tester, const Size(1280, 840));
+    final agent = tester.widget<ChatBox>(find.byType(ChatBox)).agent;
+    Brightness workspace() =>
+        Theme.of(tester.element(find.byType(ChatBox))).brightness;
+    void expectAppearance(Brightness brightness) {
+      expect(workspace(), brightness);
+      expect(
+        Theme.of(tester.element(find.text('Save changes'))).brightness,
+        brightness,
+      );
+    }
+
+    await tester.enterText(find.byType(TextField), 'Keep this draft');
+    await tap(tester, find.text('Settings'));
+    await tap(tester, find.text('Dark'));
+    expectAppearance(Brightness.dark);
+    expect(agent.preferences.theme, AppearanceMode.system);
+    await tap(tester, find.text('Light'));
+    expectAppearance(Brightness.light);
+    await tap(tester, find.text('Dark'));
+    await tap(tester, find.text('Cancel'));
+    expect(workspace(), Brightness.light);
+
+    await tap(tester, find.text('Settings'));
+    await tap(tester, find.text('Dark'));
+    await tap(tester, find.text('Save changes'));
+    expect(agent.preferences.theme, AppearanceMode.dark);
+    expect(workspace(), Brightness.dark);
+    await tap(tester, find.text('Settings'));
+    await tap(tester, find.text('System'));
+    expectAppearance(Brightness.light);
+    final platform = tester.binding.platformDispatcher;
+    addTearDown(platform.clearPlatformBrightnessTestValue);
+    platform.platformBrightnessTestValue = Brightness.dark;
+    await tester.pumpAndSettle();
+    expectAppearance(Brightness.dark);
+    platform.platformBrightnessTestValue = Brightness.light;
+    await tester.pumpAndSettle();
+    expectAppearance(Brightness.light);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsDialog), findsNothing);
+    expect(workspace(), Brightness.dark);
+    expect(find.text('Keep this draft'), findsOneWidget);
+  });
+
   testWidgets(
-    'accent preview is cancellable and saved colors persist across theme changes',
+    'accent changes across the app and saved colors persist across theme changes',
     (tester) async {
       await start(tester, const Size(1280, 840));
       final agent = tester.widget<ChatBox>(find.byType(ChatBox)).agent;
@@ -378,15 +431,19 @@ void main() {
       final original = active();
       await tap(tester, find.text('Settings'));
       await tap(tester, find.byTooltip('Blue'));
-      expect(active(), original);
       expect(
-        Theme.of(tester.element(find.text('Save changes'))).colorScheme.primary,
+        active(),
         appTheme(
           Brightness.light,
           accent: accentChoices['Blue']!,
         ).colorScheme.primary,
       );
+      expect(
+        Theme.of(tester.element(find.text('Save changes'))).colorScheme.primary,
+        active(),
+      );
       await tap(tester, find.text('Cancel'));
+      expect(active(), original);
       expect(agent.preferences.accent, defaultAccent);
       await tap(tester, find.text('Settings'));
       await tap(tester, find.byTooltip('Custom color'));
@@ -395,6 +452,7 @@ void main() {
       );
       await tester.enterText(field, 'invalid');
       await tester.pumpAndSettle();
+      expect(active(), original);
       expect(find.text('Enter six hex digits.'), findsOneWidget);
       expect(
         tester
@@ -406,8 +464,12 @@ void main() {
       );
       await tester.enterText(field, '#AC3472');
       await tester.pumpAndSettle();
-      await tap(tester, find.text('Save changes'));
       const custom = Color(0xFFAC3472);
+      expect(
+        active(),
+        appTheme(Brightness.light, accent: custom).colorScheme.primary,
+      );
+      await tap(tester, find.text('Save changes'));
       expect(
         active(),
         appTheme(Brightness.light, accent: custom).colorScheme.primary,

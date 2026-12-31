@@ -2,6 +2,8 @@ import 'dart:ui' show Color;
 
 enum AppearanceMode { system, light, dark }
 
+typedef Appearance = ({AppearanceMode mode, Color accent});
+
 // The original Agentic Lite seed is also the fallback for older preferences.
 const defaultAccent = Color(0xFF3B6C62);
 const accentChoices = {

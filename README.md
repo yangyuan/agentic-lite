@@ -43,6 +43,9 @@ its own unsent draft and photos. Tap a photo to zoom in. If the app closes
 during a reply, reopen the chat and retry the saved prompt. Retrying keeps the
 previous answer until the replacement succeeds.
 
+Scroll up to pause automatic scrolling during a reply. Scroll to the bottom,
+select **Jump to latest**, or send a new message to follow the reply again.
+
 **Unsaved changes** means the current window holds the latest version. Keep it
 open and choose **Retry save** after freeing disk space. If another window
 edited the chat, use **Save a copy** to preserve both versions.
@@ -53,9 +56,9 @@ token limit and the Enter key.
 
 Choose **System**, **Light** or **Dark** under **Settings → Appearance**.
 The accent is independent of the brightness mode. Choose a swatch or use
-the eyedropper to enter six hex digits such as `#3B6C62`. The dialog previews
-your changes. **Save changes** applies the color across the app, including
-the hand-drawn landscape and logo. **Cancel** keeps the previous colors.
+the eyedropper to enter six hex digits such as `#3B6C62`. The whole app updates
+as you choose a theme or color. **Save changes** keeps your choices.
+Closing Settings without saving restores your previous appearance.
 The default is the original Agentic Lite teal.
 
 | Action | Keyboard |

@@ -18,9 +18,15 @@ import 'settings_dialog.dart';
 import 'theme.dart';
 
 class ChatPage extends StatefulWidget {
-  const ChatPage({super.key, required this.agent, required this.composer});
+  const ChatPage({
+    super.key,
+    required this.agent,
+    required this.composer,
+    required this.onPreviewAppearance,
+  });
   final ChatSession agent;
   final Composer composer;
+  final ValueChanged<Appearance?> onPreviewAppearance;
   @override
   State<ChatPage> createState() => _ChatPageState();
 }
@@ -159,15 +165,22 @@ class _ChatPageState extends State<ChatPage> {
     if (id != null && mounted) await _select(id);
   }
 
-  void _settings() {
+  Future<void> _settings() async {
     _scaffold.currentState?.closeDrawer();
     if (agent.preferences.loading) {
       notice(context, 'Restoring your settings…');
       return;
     }
-    unawaited(
-      _showPanel<void>((_) => SettingsDialog(preferences: agent.preferences)),
-    );
+    try {
+      await _showPanel<void>(
+        (_) => SettingsDialog(
+          preferences: agent.preferences,
+          onPreview: widget.onPreviewAppearance,
+        ),
+      );
+    } finally {
+      if (mounted) widget.onPreviewAppearance(null);
+    }
   }
 
   void _models() {
@@ -486,7 +499,9 @@ class _ChatPageState extends State<ChatPage> {
         Expanded(
           child: Transcript(
             key: ValueKey(agent.chatId),
-            agent: agent,
+            messages: agent.messages,
+            streaming: agent.generating ? agent.streaming : null,
+            onRetry: agent.state == AgentState.standby ? agent.retry : null,
             mobile: mobile,
             onReuse: _insert,
           ),

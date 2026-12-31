@@ -1,14 +1,18 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
 
-import '../model/appearance.dart';
 import '../application/user_settings.dart';
+import '../model/appearance.dart';
 import 'dialogs.dart';
-import 'theme.dart';
 
 class SettingsDialog extends StatefulWidget {
-  const SettingsDialog({super.key, required this.preferences});
+  const SettingsDialog({
+    super.key,
+    required this.preferences,
+    required this.onPreview,
+  });
   final UserSettings preferences;
+  final ValueChanged<Appearance> onPreview;
 
   @override
   State<SettingsDialog> createState() => _SettingsDialogState();
@@ -56,22 +60,26 @@ class _SettingsDialogState extends State<SettingsDialog> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final brightness = switch (_mode) {
-      AppearanceMode.light => Brightness.light,
-      AppearanceMode.dark => Brightness.dark,
-      AppearanceMode.system => MediaQuery.platformBrightnessOf(context),
-    };
-    // Preview both choices here. Dismissing the dialog discards the draft.
-    return AnimatedTheme(
-      data: appTheme(brightness, accent: _accent),
-      duration: const Duration(milliseconds: 160),
-      child: Builder(builder: _content),
-    );
+  void _selectMode(AppearanceMode mode) {
+    setState(() => _mode = mode);
+    widget.onPreview((mode: _mode, accent: _accent));
   }
 
-  Widget _content(BuildContext context) {
+  void _selectAccent(Color? color, {required bool custom}) {
+    if (color == null) {
+      setState(() => _invalidColor = true);
+      return;
+    }
+    setState(() {
+      _accent = color;
+      _custom = custom;
+      _invalidColor = false;
+    });
+    widget.onPreview((mode: _mode, accent: _accent));
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return AppDialog(
@@ -105,7 +113,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   label: Text(label),
                   showCheckmark: false,
                   selected: _mode == mode,
-                  onSelected: (_) => setState(() => _mode = mode),
+                  onSelected: (_) => _selectMode(mode),
                 ),
             ],
           ),
@@ -136,10 +144,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   label: choice.key,
                   color: choice.value,
                   selected: !_custom && _accent == choice.value,
-                  onPressed: () => setState(() {
-                    _accent = choice.value;
-                    _custom = _invalidColor = false;
-                  }),
+                  onPressed: () => _selectAccent(choice.value, custom: false),
                 ),
               _Swatch(
                 label: 'Custom color',
@@ -165,11 +170,8 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   hintText: '3B6C62',
                   errorText: _invalidColor ? 'Enter six hex digits.' : null,
                 ),
-                onChanged: (value) => setState(() {
-                  final color = parseAccent(value);
-                  _invalidColor = color == null;
-                  if (color != null) _accent = color;
-                }),
+                onChanged: (value) =>
+                    _selectAccent(parseAccent(value), custom: true),
               ),
             ),
           const SizedBox(height: 18),

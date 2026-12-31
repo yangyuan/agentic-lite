@@ -62,6 +62,11 @@ class _MainAppState extends State<MainApp> {
   late final _history = ChatHistory(_storage, category: widget.historyCategory);
   final _composer = ChatComposeService();
   late final AgentService _agent;
+  Appearance? _preview;
+
+  void _previewAppearance(Appearance? appearance) {
+    if (_preview != appearance) setState(() => _preview = appearance);
+  }
 
   @override
   void initState() {
@@ -92,18 +97,26 @@ class _MainAppState extends State<MainApp> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _preferences,
-    builder: (context, _) => MaterialApp(
-      title: 'Agentic Lite',
-      debugShowCheckedModeBanner: false,
-      color: _preferences.accent,
-      theme: appTheme(Brightness.light, accent: _preferences.accent),
-      darkTheme: appTheme(Brightness.dark, accent: _preferences.accent),
-      themeMode: switch (_preferences.theme) {
-        AppearanceMode.system => ThemeMode.system,
-        AppearanceMode.light => ThemeMode.light,
-        AppearanceMode.dark => ThemeMode.dark,
-      },
-      home: ChatPage(agent: _agent, composer: _composer),
-    ),
+    builder: (context, _) {
+      final accent = _preview?.accent ?? _preferences.accent;
+      final mode = _preview?.mode ?? _preferences.theme;
+      return MaterialApp(
+        title: 'Agentic Lite',
+        debugShowCheckedModeBanner: false,
+        color: accent,
+        theme: appTheme(Brightness.light, accent: accent),
+        darkTheme: appTheme(Brightness.dark, accent: accent),
+        themeMode: switch (mode) {
+          AppearanceMode.system => ThemeMode.system,
+          AppearanceMode.light => ThemeMode.light,
+          AppearanceMode.dark => ThemeMode.dark,
+        },
+        home: ChatPage(
+          agent: _agent,
+          composer: _composer,
+          onPreviewAppearance: _previewAppearance,
+        ),
+      );
+    },
   );
 }
