@@ -7,6 +7,7 @@ import 'package:agentic/services/chat_compose.dart';
 import 'package:agentic/services/sediment.dart';
 import 'package:agentic/widgets/chat/composer.dart';
 import 'package:agentic/widgets/chat/message.dart';
+import 'package:agentic/widgets/chat/transcript.dart';
 import 'package:agentic/widgets/models_dialog.dart';
 import 'package:agentic/widgets/navigation.dart';
 import 'package:agentic/widgets/settings_dialog.dart';
@@ -371,6 +372,35 @@ void main() {
     await tap(tester, find.text('Cancel'));
     expect(find.byType(MessageBubble), findsNWidgets(2));
   });
+
+  testWidgets(
+    'changing appearance preserves the reading position and jump control',
+    (tester) async {
+      await start(tester, const Size(1280, 440));
+      await send(tester, 'How do I prepare for a long trip?');
+      await finish(tester);
+      final transcript = find.byType(Transcript);
+      final list = find.descendant(
+        of: transcript,
+        matching: find.byType(ListView),
+      );
+      final controller = tester.widget<ListView>(list).controller!;
+      expect(controller.position.extentAfter, 0);
+      controller.position.pointerScroll(-4);
+      await tester.pumpAndSettle();
+      final reading = controller.offset;
+      expect(controller.position.extentAfter, 4);
+      await tap(tester, find.text('Settings'));
+      await tap(tester, find.text('Dark'));
+      expect(Theme.of(tester.element(transcript)).brightness, Brightness.dark);
+      expect(controller.offset, reading);
+      await tap(tester, find.text('Cancel'));
+      expect(controller.offset, reading);
+      await tap(tester, find.byTooltip('Jump to latest'));
+      expect(controller.position.extentAfter, 0);
+      expect(find.byTooltip('Jump to latest'), findsNothing);
+    },
+  );
 
   testWidgets('brightness changes across the app while only Save persists it', (
     tester,
